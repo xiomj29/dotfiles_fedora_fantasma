@@ -98,9 +98,14 @@ if command -v kwriteconfig6 >/dev/null 2>&1; then
     while IFS='=' read -r clave valor; do
       kwriteconfig6 --file kwinrulesrc --group "$RULE_ID" --key "$clave" "$valor"
     done
+  orden="$(kreadconfig6 --file kwinrulesrc --group General --key Order)"
   reglas="$(kreadconfig6 --file kwinrulesrc --group General --key rules)"
-  if [[ ",$reglas," != *",$RULE_ID,"* ]]; then
-    reglas="${reglas:+$reglas,}$RULE_ID"
+  if [ -n "$orden" ] || [ -z "$reglas" ]; then
+    if [[ ",$orden," != *",$RULE_ID,"* ]]; then
+      kwriteconfig6 --file kwinrulesrc --group General --key Order "${orden:+$orden,}$RULE_ID"
+    fi
+  elif [[ ",$reglas," != *",$RULE_ID,"* ]]; then
+    reglas="$reglas,$RULE_ID"
     kwriteconfig6 --file kwinrulesrc --group General --key rules "$reglas"
     kwriteconfig6 --file kwinrulesrc --group General --key count "$(tr ',' '\n' <<<"$reglas" | grep -c .)"
   fi

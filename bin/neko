@@ -663,7 +663,7 @@ class Neko(QWidget):
 
     def _position_window(self):
         right_x, top_y, _, _ = get_screen_geometry()
-        self.move(right_x - WIN_W - 12, top_y + 12)
+        self.move(right_x - WIN_W - 12, top_y + 72)
 
     def _check_system(self):
         idle2, total2 = get_cpu()

@@ -58,7 +58,7 @@ cp "$RICE/wallpaper/fantasma-glitch.png"     ~/.local/share/wallpapers/Fantasma/
 cp "$RICE/wallpaper/wallpaper.mp4"           ~/.local/share/wallpapers/Fantasma/
 ok "Archivos copiados"
 
-if ! fc-list | grep -qi "JetBrainsMono Nerd Font"; then
+if ! fc-list : family 2>/dev/null | grep -i "JetBrainsMono Nerd Font" >/dev/null; then
   say "Descargando JetBrainsMono Nerd Font..."
   tmp="$(mktemp -d)"
   if curl -fL --retry 2 -o "$tmp/JBM.tar.xz" \
@@ -144,7 +144,7 @@ install -m 755 "$RICE/widgets/bin/fantasma-islands" ~/.local/bin/fantasma-island
 for p in "${PLASMOIDS[@]}"; do
   src="$RICE/widgets/plasmoids/$p"
   [ -d "$src" ] || { warn "falta $p en el repo"; continue; }
-  if kpackagetool6 --type Plasma/Applet --list 2>/dev/null | grep -qx "$p"; then
+  if kpackagetool6 --type Plasma/Applet --list 2>/dev/null | grep -x "$p" >/dev/null; then
     kpackagetool6 --type Plasma/Applet --upgrade "$src" >/dev/null 2>&1 || cp -rf "$src" ~/.local/share/plasma/plasmoids/
   else
     kpackagetool6 --type Plasma/Applet --install "$src" >/dev/null 2>&1 || cp -rf "$src" ~/.local/share/plasma/plasmoids/
@@ -227,7 +227,12 @@ kwriteconfig6 --file dolphinrc --group IconsMode --key PreviewSize 80
 ok "Dolphin ajustado"
 
 say "Colocando los widgets en el escritorio..."
-RES="$(kscreen-doctor -o 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | awk '/Geometry:/{print $NF; exit}')"
+RES=""
+if [ -n "$QDBUS" ]; then
+  RES="$("$QDBUS" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript \
+    'var g = screenGeometry(desktops()[0].screen); print(g.width + "x" + g.height);' 2>/dev/null | tr -d '[:space:]')"
+fi
+[[ "$RES" =~ ^[0-9]+x[0-9]+$ ]] || RES="$(kscreen-doctor -o 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | awk '/Geometry:/{print $NF; exit}')"
 [ -z "$RES" ] && RES="1536x864"
 SCREEN_W="${RES%x*}"
 GEO_ISLANDS="0,0,$((SCREEN_W-66)),64,0"

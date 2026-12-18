@@ -4,3 +4,6 @@ fantasma/backup/
 # Python
 __pycache__/
 *.pyc
+
+# Fondos personales
+fantasma/wallpaper/wallpapersanti.jpeg

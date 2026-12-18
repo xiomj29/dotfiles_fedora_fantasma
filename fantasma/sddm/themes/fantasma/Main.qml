@@ -14,6 +14,12 @@ Rectangle {
     readonly property color cDim:       "#a89ec0"
     readonly property color cBox:       "#241b32"
 
+    readonly property int idxUsuario: userModel.lastIndex >= 0 ? userModel.lastIndex : 0
+    readonly property string usuario: userModel.lastUser !== "" ? userModel.lastUser
+        : (userModel.rowCount() > 0 ? userModel.data(userModel.index(idxUsuario, 0), Qt.UserRole + 1) : "")
+    readonly property string avatarUsuario: userModel.rowCount() > 0
+        ? (userModel.data(userModel.index(idxUsuario, 0), Qt.UserRole + 4) || "") : ""
+
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
@@ -76,7 +82,7 @@ Rectangle {
             Image {
                 id: avatarImg
                 anchors.fill: parent
-                source: userModel.lastUser !== "" ? "file:///var/lib/AccountsService/icons/" + userModel.lastUser : ""
+                source: avatarUsuario === "" ? "" : (avatarUsuario.indexOf("file:") === 0 ? avatarUsuario : "file://" + avatarUsuario)
                 fillMode: Image.PreserveAspectCrop
                 sourceSize.width: 512
                 sourceSize.height: 512
@@ -130,7 +136,7 @@ Rectangle {
             font.pixelSize: 21
             font.bold: true
             font.family: "Noto Sans Mono"
-            text: userModel.lastUser !== "" ? userModel.lastUser : "user"
+            text: usuario !== "" ? usuario : "user"
         }
 
         Rectangle {
@@ -231,7 +237,7 @@ Rectangle {
 
     function doLogin() {
         msg.text = ""
-        sddm.login(userModel.lastUser, passwordInput.text, sessionModel.lastIndex)
+        sddm.login(usuario, passwordInput.text, sessionModel.lastIndex)
     }
 
     Connections {
