@@ -1,0 +1,956 @@
+#!/usr/bin/env python3
+import sys, math, os, glob, random
+os.environ["QT_QPA_PLATFORM"] = "xcb"
+try:
+    import tomllib
+except ImportError:
+    tomllib = None
+from PyQt6.QtWidgets import QApplication, QWidget, QMenu
+from PyQt6.QtCore    import Qt, QTimer, QRect
+from PyQt6.QtGui     import QPainter, QColor, QRegion
+
+PX     = 3
+W      = 18
+H      = 18
+WIN_W  = 80
+WIN_H  = 90
+CAT_OX = 14
+
+W_  = "#f0ede8"
+LG  = "#d4c9be"
+MG  = "#b8a89a"
+DG  = "#6b5c52"
+PI  = "#f0a0a0"
+BL  = "#1a1a2e"
+AQ  = "#00e5ff"
+PU  = "#818cf8"
+RD  = "#f0a0a0"
+OR  = "#e8956d"
+YE  = "#f1c40f"
+GR  = "#2ecc71"
+PV  = "#9b59b6"
+LP  = "#d7bde2"
+DP  = "#6c3483"
+BK  = "#e74c3c"
+
+TPS = 20
+
+CFG = {
+    "cpu_alta":        75,
+    "temp_alta":       75,
+    "temp_critica":    85,
+    "bateria_baja":    20,
+    "bateria_critica": 10,
+    "dormir_tras":     40,
+    "cpu_dormir":       8,
+}
+
+MASCOTAS = ("gato", "perro", "conejo", "sabrina", "ajolote")
+MASCOTA  = "gato"
+
+_PALETA = {
+    "pelaje": "W_", "gato": "W_", "claro": "LG", "sombra": "MG",
+    "borde": "DG", "hocico": "OR", "nariz": "PI",
+}
+
+PALETAS = {
+    "gato":   {"W_": "#f0ede8", "LG": "#d4c9be", "MG": "#b8a89a",
+               "DG": "#6b5c52", "OR": "#e8956d", "PI": "#f0a0a0"},
+    "perro":  {"W_": "#e6c99d", "LG": "#f2e0c2", "MG": "#c9a674",
+               "DG": "#5a4636", "OR": "#e8956d", "PI": "#e98a9a",
+               "BL": "#231a20"},
+    "conejo": {"W_": "#e9e3ec", "LG": "#faf7fb", "MG": "#c7bccd",
+               "DG": "#5e5266", "OR": "#e8956d", "PI": "#f2a7c0"},
+    "sabrina": {"W_": "#f0ede8", "LG": "#d6d0cc", "MG": "#6b6070",
+                "DG": "#0e0b12", "OR": "#d9955a", "PI": "#eea2a6",
+                "BL": "#1a1420"},
+    "ajolote": {"W_": "#f6b8c8", "LG": "#fcdde6", "MG": "#b86a85",
+                "DG": "#8a4a63", "OR": "#e8956d", "PI": "#f28fab",
+                "BL": "#2a1a24"},
+}
+
+COLORES_EXTRA = {
+    "perro":   {"K": "#4a3e44", "b": "#fffaf2"},
+    "ajolote": {"G": "#e0708f", "g": "#ee98ae", "b": "#ffffff", "R": "#d8283a"},
+    "sabrina": {"K": "#2e2833", "k": "#453c4b", "I": "#7d6470",
+                "E": "#c3c96a", "w": "#d6d0cc"},
+}
+
+def load_config(mascota_cli=None):
+    """Lee ~/.config/neko.toml si existe: [ajustes] y [colores].
+
+    La mascota se elige por este orden: argumento --mascota, clave
+    "mascota" de [ajustes], valor predeterminado ("gato").
+    """
+    global MASCOTA
+    data = {}
+    path = os.path.expanduser("~/.config/neko.toml")
+    if tomllib is not None:
+        try:
+            with open(path, "rb") as fh:
+                data = tomllib.load(fh)
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            print(f"neko: config ignorada ({e})", file=sys.stderr)
+    ajustes = data.get("ajustes", {})
+    for k, v in ajustes.items():
+        if k in CFG and isinstance(v, (int, float)):
+            CFG[k] = v
+    elegida = mascota_cli or ajustes.get("mascota") or "gato"
+    if elegida not in MASCOTAS:
+        print(f"neko: mascota desconocida '{elegida}', se usa 'gato'", file=sys.stderr)
+        elegida = "gato"
+    MASCOTA = elegida
+    g = globals()
+    g.update(PALETAS[MASCOTA])
+    for k, v in data.get("colores", {}).items():
+        var = _PALETA.get(k)
+        if var and isinstance(v, str):
+            g[var] = v
+
+
+def c(ch):
+    extra = COLORES_EXTRA.get(MASCOTA, {})
+    if ch in extra:
+        return extra[ch]
+    return {
+        ' ': None, 'W': W_, 'L': LG, 'M': MG, 'D': DG,
+        'P': PI,   'B': BL, 'A': AQ, 'U': PU, 'R': RD,
+        'O': OR,   'Y': YE, 'G': GR, 'V': PV, 'C': LP,
+        'K': DP,   'E': BK,
+    }.get(ch, None)
+
+def c_bed(ch):
+    if MASCOTA == "sabrina":
+        return CAMA_SABRINA_COLORES.get(ch)
+    return {' ': None, 'X': DG, 'C': LP, 'V': PV, 'K': DP}.get(ch, None)
+
+CAMA_SABRINA_COLORES = {"X": "#4a4552", "C": "#ece8ef", "c": "#d2ccd8",
+                        "V": "#b48ce0", "Q": "#8a8494", "q": "#6f6979"}
+
+BED = [
+    " XXXXXXXXXXXX   ",
+    " XCCCCCCCCVVX   ",
+    " XCCCCCCCCVVX   ",
+    " XKKKKKKKKKKX   ",
+    " XKKKKKKKKKKX   ",
+    " XXXXXXXXXXXX   ",
+    " XX        XX   ",
+]
+
+CAMA_SABRINA = [
+    " XXXXXXXXXXXX   ",
+    " XCCCCCCCCCcX   ",
+    " XccccccccccX   ",
+    " XVVVVVVVVVVX   ",
+    " XQQQQQQQQQqX   ",
+    " XXXXXXXXXXXX   ",
+    " XX        XX   ",
+]
+
+def draw_bed(painter, ox, oy):
+    cama = CAMA_SABRINA if MASCOTA == "sabrina" else BED
+    for row, line in enumerate(cama):
+        for col, ch in enumerate(line):
+            color = c_bed(ch)
+            if color is None:
+                continue
+            painter.fillRect(ox + col * PX, oy + row * PX, PX, PX, QColor(color))
+
+IDLE = [
+    "                  ",
+    "   DD    DD       ",
+    "  DWWD  DWWD      ",
+    "  DPPD  DPPD      ",
+    " DWWWWWWWWWD      ",
+    " DWWWWWWWWWD      ",
+    " DWBBWWWBBWD      ",
+    " DWWWWWWWWWD      ",
+    " DWWWLWWWWWD      ",
+    " DWWWDWWWWWD      ",
+    " DRWWWWWWRWD      ",
+    " DOOOOOOOOWD      ",
+    "  DWWWWWWWD       ",
+    "  DWWWWWWWD       ",
+    "  DWWWWWWWD       ",
+    "  DDWWWWDDD       ",
+    "   DDDDDD         ",
+    "                  ",
+]
+
+BLINK = [
+    "                  ",
+    "   DD    DD       ",
+    "  DWWD  DWWD      ",
+    "  DPPD  DPPD      ",
+    " DWWWWWWWWWD      ",
+    " DWWWWWWWWWD      ",
+    " DWMMWWWMMWD      ",
+    " DWWWWWWWWWD      ",
+    " DWWWLWWWWWD      ",
+    " DWWWDWWWWWD      ",
+    " DRWWWWWWRWD      ",
+    " DOOOOOOOOWD      ",
+    "  DWWWWWWWD       ",
+    "  DWWWWWWWD       ",
+    "  DWWWWWWWD       ",
+    "  DDWWWWDDD       ",
+    "   DDDDDD         ",
+    "                  ",
+]
+
+SLEEP = [
+    "                  ",
+    "                  ",
+    "                  ",
+    "                  ",
+    "   DD    DD       ",
+    "  DWWD  DWWD      ",
+    "  DPPD  DPPDDDD   ",
+    " DWWWWWWWWWDWWWD  ",
+    " DWWWWWWWWWDWWMMD ",
+    " DWMMWWWMMWDWWWWD ",
+    " DWWWWWWWWWDMWWWD ",
+    " DRWWWLWWWRWWWWMD ",
+    " DOOOOOOOOODWWWWD ",
+    " DWWWWWWWWWWMMMWD ",
+    "  DWPWDDWPWDDDDD  ",
+    "   DDD  DDD       ",
+    "                  ",
+    "                  ",
+]
+
+ANGRY = [
+    "                  ",
+    "   DD    DD       ",
+    "  DWWD  DWWD      ",
+    "  DPPD  DPPD      ",
+    " DWWWWWWWWWD      ",
+    " DDDWWWWWDDD      ",
+    " DWBBWWWBBWD      ",
+    " DWWWWWWWWWD      ",
+    " DWWWLWWWWWD      ",
+    " DWDDDDDDDWD      ",
+    " DRWWWWWWRWD      ",
+    " DOOOOOOOOWD      ",
+    "  DWWWWWWWD       ",
+    "  DWWWWWWWD       ",
+    "  DWWWWWWWD       ",
+    "  DDWWWWDDD       ",
+    "   DDDDDD         ",
+    "                  ",
+]
+
+HOT = [
+    "                  ",
+    "   DD    DD       ",
+    "  DWWD  DWWD      ",
+    "  DPPD  DPPD      ",
+    " DRRRRRRRRRD      ",
+    " DRRRRRRRRRD      ",
+    " DRMRRRRRMRD      ",
+    " DRRRRRRRRRD      ",
+    " DRRRLRRRPRD      ",
+    " DRRRDRRRRRD      ",
+    " DRRRRRRRRRD      ",
+    " DOOOOOOOOWD      ",
+    "  DWWWWWWWD       ",
+    "  DWWWWWWWD       ",
+    "  DWWWWWWWD       ",
+    "  DDWWWWDDD       ",
+    "   DDDDDD         ",
+    "                  ",
+]
+
+WORRIED = [
+    "                  ",
+    "   DD    DD       ",
+    "  DWWD  DWWD      ",
+    "  DPPD  DPPD      ",
+    " DWWWWWWWWWD      ",
+    " DWWWWWWWWWD      ",
+    " DDWBWWWBWDD      ",
+    " DWWWWWWWWWD      ",
+    " DWWWLWWWWWD      ",
+    " DWWWWWWWWWD      ",
+    " DRWWWWWWRWD      ",
+    " DWWDOOODDWD      ",
+    "  DWWWWWWWD       ",
+    "  DWWWWWWWD       ",
+    "  DWWWWWWWD       ",
+    "  DDWWWWDDD       ",
+    "   DDDDDD         ",
+    "                  ",
+]
+
+HAPPY = [
+    "                  ",
+    "   DD    DD       ",
+    "  DWWD  DWWD      ",
+    "  DPPD  DPPD      ",
+    " DWWWWWWWWWD      ",
+    " DWWWWWWWWWD      ",
+    " DWWBWWWBWWD      ",
+    " DWGWWWWGWWD      ",
+    " DWWWLWWWWWD      ",
+    " DWWDWWWDWWD      ",
+    " DRWWWWWWRWD      ",
+    " DOOOOOOOOWD      ",
+    "  DWWWWWWWD       ",
+    "  DWWWWWWWD       ",
+    "  DWWWWWWWD       ",
+    "  DDWWWWDDD       ",
+    "   DDDDDD         ",
+    "                  ",
+]
+
+def variante(base, filas=None, recolor=None):
+    """Deriva un sprite de base: reemplaza filas completas y/o recolorea filas."""
+    g = list(base)
+    if recolor:
+        rango, src, dst = recolor
+        for r in rango:
+            g[r] = g[r].replace(src, dst)
+    for r, linea in (filas or {}).items():
+        g[r] = linea
+    return g
+
+SPRITES_GATO = {
+    "idle":    IDLE,
+    "blink":   BLINK,
+    "sleep":   SLEEP,
+    "angry":   ANGRY,
+    "hot":     HOT,
+    "worried": WORRIED,
+    "happy":   HAPPY,
+}
+
+PERRO = [
+    "                  ",
+    "    DDDDDDD       ",
+    "  DDWWWWWWWDD     ",
+    " DKKWWMWMWWKKD    ",
+    " DKWWWWMWWWWKD    ",
+    " DWWbBWWWbBWWD    ",
+    " DWWBBWWWBBWWD    ",
+    " DWRWWKKKWWRWD    ",
+    " DWWWKKBKKWWWD    ",
+    "  DWWWDWDWWWD     ",
+    "   DWWWDWWWD      ",
+    "  DWWWWWWWWWD     ",
+    " DWWWWLLLWWWWD    ",
+    " DWWWWLLLWWWWD    ",
+    " DWWWWLLLWWWWD    ",
+    "  DWWDDDDDWWD     ",
+    "   DDD   DDD      ",
+    "                  ",
+]
+
+PERRO_DORMIDO = [
+    "                  ",
+    "                  ",
+    "                  ",
+    "                  ",
+    "                  ",
+    "    DDDDDDD       ",
+    "  DDWWWWWWWDDDDD  ",
+    " DKKWWMWMWWKKWWWD ",
+    " DKWWWWMWWWWKWWMD ",
+    " DWWWWWWWWWWDWWWD ",
+    " DWWMMWWWMMWDWWWD ",
+    " DWRWWKKKWWRDMWWD ",
+    " DWWWKKBKKWWDWWWD ",
+    " DWWWWWDWWWWWWWMD ",
+    "  DWWDDDDDWWDDDD  ",
+    "   DDD   DDD      ",
+    "                  ",
+    "                  ",
+]
+
+SPRITES_PERRO = {
+    "idle":    PERRO,
+    "blink":   variante(PERRO, {5: " DWWWWWWWWWWWD    ",
+                                6: " DWWMMWWWMMWWD    "}),
+    "sleep":   PERRO_DORMIDO,
+    "angry":   variante(PERRO, {4: " DKWDDWMWDDWKD    ",
+                                9: "  DWWDDDDDWWD     ",
+                                10: "   DWWWWWWWD      "}),
+    "hot":     variante(variante(PERRO, {9: "  DWWWDPDWWWD     ",
+                                         10: "   DWWWPWWWD      "}),
+                        recolor=(range(2, 11), "W", "R")),
+    "worried": variante(PERRO, {4: " DKWWDWMWDWWKD    ",
+                                9: "  DWWWWDWWWWD     ",
+                                10: "   DWWWWWWWD      "}),
+    "happy":   variante(PERRO, {5: " DWWDDWWWDDWWD    ",
+                                6: " DWDWWDWDWWDWD    ",
+                                9: "  DWWWDPDWWWD     "}),
+}
+
+CONEJO = [
+    "  DDDD DDDD       ",
+    "  DWPD DPWD       ",
+    "  DWPD DPWD       ",
+    "  DWPD DPWD       ",
+    " DDWWDDDWWDD      ",
+    " DWWWWWWWWWD      ",
+    " DWBBWWWBBWD      ",
+    " DWWWWWWWWWD      ",
+    " DRWWWPWWWRD      ",
+    " DWWWDWDWWWD      ",
+    "  DWWWWWWWD       ",
+    "  DWWLLLWWD       ",
+    " DWWLLLLLWWD      ",
+    " DWWLLLLLWWD      ",
+    " DWWWLLLWWWD      ",
+    "  DLLDDDLLD       ",
+    "  DDD   DDD       ",
+    "                  ",
+]
+
+CONEJO_DORMIDO = [
+    "                  ",
+    "                  ",
+    "                  ",
+    "                  ",
+    "                  ",
+    "    DDDDDDD       ",
+    "   DWWWWWWWDDDDD  ",
+    "  DWWWWWWWDWPPPWD ",
+    " DWWWWWWWWWDDDDDD ",
+    " DWMMWWWMMWWWWWWD ",
+    " DRWWWPWWWRWWWWWD ",
+    " DWWWDWDWWWWWWWWD ",
+    " DWWWWWWWWWWWLLWD ",
+    " DLLWWWWWLLWWWWWD ",
+    "  DLLDDDLLDDDDDD  ",
+    "   DD   DD        ",
+    "                  ",
+    "                  ",
+]
+
+SPRITES_CONEJO = {
+    "idle":    CONEJO,
+    "blink":   variante(CONEJO, {6: " DWMMWWWMMWD      "}),
+    "sleep":   CONEJO_DORMIDO,
+    "angry":   variante(CONEJO, {5: " DDDWWWWWDDD      ",
+                                 9: " DWWDDDDDWWD      "}),
+    "hot":     variante(CONEJO, recolor=(range(4, 10), "W", "R")),
+    "worried": variante(CONEJO, {6: " DDWBWWWBWDD      ",
+                                 9: " DWWWWDWWWWD      "}),
+    "happy":   variante(CONEJO, {7: " DRRWWWWWRRD      ",
+                                 9: " DWWDWWWDWWD      "}),
+}
+
+SABRINA = [
+    "                  ",
+    "   DD    DD       ",
+    "  DKKD  DKKD      ",
+    "  DIKD  DKID      ",
+    " DOOOKKKKKKD      ",
+    " DOOKKWKKKKD      ",
+    " DKEEKWKEEKD      ",
+    " DKKKWWWKKKD      ",
+    " DKKWWPWWKKD      ",
+    " DKWWwWwWWKD      ",
+    "  DKWWWWWKD       ",
+    "  DKWWWWWKD       ",
+    "  DKKWWWOKD       ",
+    "  DOKWWWOOD       ",
+    "  DOOWWWKKD       ",
+    "  DKWWDWWKD       ",
+    "   DDDDDDD        ",
+    "                  ",
+]
+
+SABRINA_DORMIDA = [
+    "                  ",
+    "                  ",
+    "                  ",
+    "                  ",
+    "   DD    DD       ",
+    "  DKKD  DKKD      ",
+    "  DIKD  DKIDDDD   ",
+    " DOOOKKKKKKDOOOD  ",
+    " DOOKKWKKKKDOOKKD ",
+    " DKMMKWKMMKDKKOOD ",
+    " DKKKWWWKKKDKKOOD ",
+    " DKKWWPWWKKKOOKKD ",
+    " DKWWwWwWWKKKKKKD ",
+    " DWWWWWWWWWKKKOOD ",
+    "  DWPWDDWPWDDDDD  ",
+    "   DDD  DDD       ",
+    "                  ",
+    "                  ",
+]
+
+SPRITES_SABRINA = {
+    "idle":    SABRINA,
+    "blink":   variante(SABRINA, {6: " DKMMKWKMMKD      "}),
+    "sleep":   SABRINA_DORMIDA,
+    "angry":   variante(SABRINA, {5: " DDDKKWKKDDD      ",
+                                  9: " DKWDDDDDWKD      "}),
+    "hot":     variante(variante(SABRINA, recolor=(range(4, 11), "K", "R")),
+                        recolor=(range(4, 11), "O", "R")),
+    "worried": variante(SABRINA, {6: " DDEEKWKEEDD      ",
+                                  9: " DKWWDDDWWKD      "}),
+    "happy":   variante(SABRINA, {5: " DOODKWKDKKD      ",
+                                  6: " DKDKDWDKDKD      ",
+                                  9: " DRWDwWwDWRD      "}),
+}
+
+AJOLOTE = [
+    "                  ",
+    " g             g  ",
+    " gG  DDDDDDD  Gg  ",
+    "  GGDWWWWWWWDGG   ",
+    "ggGDWWWWWWWWWDGgg ",
+    "  GDWbBWWWbBWDG   ",
+    "ggGDWBBWWWBBWDGgg ",
+    "  GDPWWWWWWWPDG   ",
+    " gGDWWDWWWDWWDGg  ",
+    "   DWWWDDDWWWD    ",
+    "    DDWWWWWDD     ",
+    "   DWDLLLLLDWD    ",
+    "  DWWDLLLLLDWWD   ",
+    "   DDDLLLLLDDD    ",
+    "     DWLLLWD      ",
+    "    DWWDDDWWD     ",
+    "    DDD   DDD     ",
+    "                  ",
+]
+
+SPRITES_AJOLOTE = {
+    "idle":    AJOLOTE,
+    "blink":   variante(AJOLOTE, {5: "  GDWWWWWWWWWDG   ",
+                                  6: "ggGDWMMWWWMMWDGgg "}),
+    "sleep":   variante(AJOLOTE, {1: "                  ",
+                                  2: "     DDDDDDD      ",
+                                  3: " gGDWWWWWWWWWDGg  ",
+                                  5: "  GDWWWWWWWWWDG   ",
+                                  6: "ggGDWDDWWWDDWDGgg ",
+                                  8: "  GDWWWWWWWWWDG   ",
+                                  9: "   DWWWWDWWWWD    "}),
+    "angry":   variante(AJOLOTE, {4: "ggGDWDDWWWDDWDGgg ",
+                                  8: " gGDWWWWWWWWWDGg  ",
+                                  9: "   DWWDDDDDWWD    "}),
+    "hot":     variante(AJOLOTE, recolor=(range(3, 10), "W", "R")),
+    "worried": variante(AJOLOTE, {4: "ggGDWWDWWWDWWDGgg ",
+                                  8: " gGDWWWWWWWWWDGg  ",
+                                  9: "   DWWWWDWWWWD    "}),
+    "happy":   variante(AJOLOTE, {5: "  GDWWDWWWDWWDG   ",
+                                  6: "ggGDWDWDWDWDWDGgg ",
+                                  7: "  GDPPWWWWWPPDG   "}),
+}
+
+SPRITES_POR_MASCOTA = {
+    "gato":    SPRITES_GATO,
+    "perro":   SPRITES_PERRO,
+    "conejo":  SPRITES_CONEJO,
+    "sabrina": SPRITES_SABRINA,
+    "ajolote": SPRITES_AJOLOTE,
+}
+
+COLA_DETRAS = ("ajolote",)
+
+def draw_shadow(painter, ox, oy):
+    """Sombra bajo las mascotas sin cama."""
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(138, 74, 99, 70))
+    painter.drawEllipse(ox + 2 * PX, oy + 16 * PX + 1, 13 * PX, 6)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+def draw_grid(painter, grid, ox, oy):
+    for row, line in enumerate(grid):
+        for col, ch in enumerate(line):
+            color = c(ch)
+            if color is None:
+                continue
+            painter.fillRect(ox + col * PX, oy + row * PX, PX, PX, QColor(color))
+
+def get_cpu():
+    try:
+        parts = open("/proc/stat").readline().split()
+        idle  = int(parts[4])
+        total = sum(int(x) for x in parts[1:])
+        return idle, total
+    except:
+        return 0, 1
+
+def get_temp():
+    paths = glob.glob("/sys/class/thermal/thermal_zone*/temp")
+    temps = []
+    for p in paths:
+        try:
+            temps.append(int(open(p).read()) / 1000)
+        except:
+            pass
+    return max(temps) if temps else 0
+
+def get_battery():
+    base = "/sys/class/power_supply"
+    try:
+        bats = [d for d in os.listdir(base) if d.startswith("BAT")]
+        if not bats:
+            return None, None
+        bat  = bats[0]
+        cap  = int(open(f"{base}/{bat}/capacity").read())
+        stat = open(f"{base}/{bat}/status").read().strip()
+        return cap, stat
+    except:
+        return None, None
+
+
+def get_screen_geometry():
+    """Obtiene el ancho y alto de la pantalla primaria."""
+    app = QApplication.instance()
+    if app:
+        screen = app.primaryScreen()
+        if screen:
+            geo = screen.availableGeometry()
+            return geo.x() + geo.width(), geo.y(), geo.width(), geo.height()
+    return 1920, 0, 1920, 1080
+
+
+class Neko(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint |
+            Qt.WindowType.Tool |
+            Qt.WindowType.WindowStaysOnTopHint |
+            Qt.WindowType.BypassWindowManagerHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setFixedSize(WIN_W, WIN_H)
+
+        self._position_window()
+        QTimer.singleShot(200, self._position_window)
+
+        self.tick       = 0
+        self.estado     = "idle"
+        self.mood       = "idle"
+        self.drag       = None
+        self._moved     = False
+        self.tail_phase = 0.0
+        self.blink_cd   = 60
+        self.sys_cd     = 0
+        self.calm       = 0
+
+        self.bob_phase  = 0.0
+        self.gesture    = None
+        self.g_t        = 0
+        self.g_len      = 1
+        self.gesture_cd = 5 * 20
+        self._cpu_idle, self._cpu_total = get_cpu()
+
+        self.cpu    = 0.0
+        self.temp   = 0.0
+        self.cap    = None
+        self.status = None
+
+        bg_h         = len(BED) * PX
+        self._acc_oy = WIN_H - bg_h - 2
+        self._cat_oy = self._acc_oy - H * PX + 8
+        if MASCOTA == "ajolote":
+            self._cat_oy = WIN_H - 17 * PX - 6
+        self._update_mask()
+
+        timer = QTimer(self)
+        timer.timeout.connect(self._tick)
+        timer.start(50)
+
+    def _position_window(self):
+        right_x, top_y, _, _ = get_screen_geometry()
+        self.move(right_x - WIN_W - 12, top_y + 12)
+
+    def _check_system(self):
+        idle2, total2 = get_cpu()
+        d_idle  = idle2  - self._cpu_idle
+        d_total = total2 - self._cpu_total
+        self._cpu_idle, self._cpu_total = idle2, total2
+        cpu  = 100 * (1 - d_idle / max(d_total, 1))
+        temp = get_temp()
+        cap, status = get_battery()
+
+        self.cpu, self.temp   = cpu, temp
+        self.cap, self.status = cap, status
+
+        charging = (status == "Charging")
+        if cpu > CFG["cpu_alta"]:
+            return "angry"
+        if temp > CFG["temp_alta"]:
+            return "hot"
+        if cap is not None and not charging and cap <= CFG["bateria_baja"]:
+            return "worried"
+        if cap is not None and charging:
+            return "happy"
+        return "idle"
+
+    def _tick(self):
+        self.tick       += 1
+        self.tail_phase += 0.12
+        self.blink_cd   -= 1
+        self.sys_cd     -= 1
+
+        self.bob_phase += 0.04 if self.estado == "sleep" else 0.09
+
+        if self.gesture is not None:
+            self.g_t += 1
+            if self.g_t >= self.g_len:
+                self.gesture = None
+        elif self.estado in ("idle", "blink"):
+            self.gesture_cd -= 1
+            if self.gesture_cd <= 0:
+                self._do_gesture(random.choice(["hop", "lean_l", "lean_r", "wiggle", "stretch"]))
+                self.gesture_cd = random.randint(6 * TPS, 14 * TPS)
+
+        if self.cpu < CFG["cpu_dormir"]:
+            self.calm += 1
+        else:
+            self.calm = 0
+
+        if self.sys_cd <= 0:
+            self.sys_cd = 60
+            self.mood = self._check_system()
+            if self.mood != "idle":
+                if self.estado != self.mood:
+                    self.estado   = self.mood
+                    self.blink_cd = 80
+            elif self.estado not in ("idle", "blink", "sleep"):
+                self.estado   = "idle"
+                self.blink_cd = 80
+
+        dormir_ticks = int(CFG["dormir_tras"] * TPS)
+        if self.mood == "idle":
+            if self.estado in ("idle", "blink") and self.calm >= dormir_ticks:
+                self.estado = "sleep"
+            elif self.estado == "sleep" and self.calm < dormir_ticks:
+                self.estado   = "idle"
+                self.blink_cd = 80
+
+        if self.estado in ("idle", "blink") and self.blink_cd <= 0:
+            if self.estado == "idle":
+                self.estado   = "blink"
+                self.blink_cd = 5
+            else:
+                self.estado   = "idle"
+                self.blink_cd = 80 + (self.tick % 40)
+
+        if self.tick % 2 == 0:
+            self.update()
+
+    def _do_gesture(self, name):
+        self.gesture = name
+        self.g_t     = 0
+        self.g_len   = {"hop": 16, "lean_l": 26, "lean_r": 26,
+                        "wiggle": 22, "stretch": 30}.get(name, 20)
+
+    def _gesture_offset(self):
+        """Desplazamiento (dx, dy) del gato según respiración, estado y gesto."""
+        dx = dy = 0
+        amp = 1.6 if self.estado == "sleep" else 1.0
+        dy += round(math.sin(self.bob_phase) * amp)
+
+        if self.estado == "angry":
+            dx += 1 if (self.tick // 2) % 2 else -1
+        elif self.estado == "worried":
+            dx += 1 if (self.tick // 3) % 2 else -1
+        elif self.estado == "happy":
+            dy -= abs(round(math.sin(self.tick * 0.25) * 3))
+
+        if self.gesture:
+            prog = self.g_t / self.g_len
+            arc  = math.sin(prog * math.pi)
+            if self.gesture == "hop":
+                dy -= round(arc * 7)
+            elif self.gesture == "lean_l":
+                dx -= round(arc * 4)
+            elif self.gesture == "lean_r":
+                dx += round(arc * 4)
+            elif self.gesture == "wiggle":
+                dx += round(math.sin(prog * math.pi * 4) * 3)
+            elif self.gesture == "stretch":
+                dx -= round(arc * 3)
+                dy += round(arc * 1)
+        return dx, dy
+
+    def _update_mask(self):
+        """La máscara abraza únicamente al gato y la cama."""
+        cat = QRect(CAT_OX - 12, self._cat_oy - 12, 24 * PX, 18 * PX + 12)
+        bed = QRect(CAT_OX - 2, self._acc_oy - 2, 13 * PX + 6, len(BED) * PX + 6)
+        region = QRegion(cat).united(QRegion(bed))
+        self.setMask(region)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+
+        dx, dy = self._gesture_offset()
+        acc_oy = self._acc_oy
+        cat_oy = self._cat_oy + dy
+        ox     = CAT_OX + dx
+
+        if MASCOTA == "ajolote":
+            draw_shadow(p, CAT_OX, self._cat_oy)
+        else:
+            draw_bed(p, CAT_OX, acc_oy)
+
+        sprites = SPRITES_POR_MASCOTA[MASCOTA]
+        if MASCOTA in COLA_DETRAS:
+            self._draw_tail(p, ox, cat_oy)
+        draw_grid(p, sprites.get(self.estado, sprites["idle"]), ox, cat_oy)
+        if MASCOTA not in COLA_DETRAS:
+            self._draw_tail(p, ox, cat_oy)
+
+        if self.estado == "sleep":
+            alpha = 0.4 + abs(math.sin(self.tick * 0.06)) * 0.55
+            p.setOpacity(alpha)
+            f = p.font(); f.setPointSize(7); f.setBold(True); p.setFont(f)
+            p.setPen(QColor(PU))
+            p.drawText(ox + W*PX - 4, cat_oy + 14, "z")
+            p.drawText(ox + W*PX + 2, cat_oy + 8,  "z")
+            p.setOpacity(1.0)
+
+        sym, sym_col = None, YE
+        if self.estado == "angry":
+            sym, sym_col = "!!", BK
+        elif self.estado == "hot":
+            sym, sym_col = "~~", OR
+        elif self.estado == "happy":
+            sym, sym_col = "♥", GR
+        elif self.estado == "worried":
+            sym, sym_col = "?!", PU
+
+        if sym:
+            alpha = 0.6 + abs(math.sin(self.tick * 0.12)) * 0.4
+            p.setOpacity(alpha)
+            f = p.font(); f.setPointSize(8); f.setBold(True); p.setFont(f)
+            p.setPen(QColor(sym_col))
+            p.drawText(ox + W*PX - 4, cat_oy + 6, sym)
+            p.setOpacity(1.0)
+
+    def _draw_tail(self, p, ox, oy):
+        """Dibuja la cola según la mascota y si está acostada durmiendo."""
+        dormida = self.estado == "sleep"
+        if MASCOTA == "ajolote":
+            alto = [2, 2, 2, 2, 1, 1]
+            bx, by = ox + 12 * PX, oy + 12 * PX
+            pos = [(bx + i * PX,
+                    by + (2 - h) * PX + round(math.sin(self.tail_phase + i * 0.7) * i / 2.5))
+                   for i, h in enumerate(alto)]
+            for (tx, ty), h in zip(pos, alto):
+                p.fillRect(tx, ty - PX - 1, PX, h * PX + PX + 2, QColor(DG))
+            for i, ((tx, ty), h) in enumerate(zip(pos, alto)):
+                if 0 < i < 5:
+                    p.fillRect(tx, ty - PX, PX, PX, QColor(LG))
+                p.fillRect(tx, ty, PX, h * PX, QColor(W_ if i < 4 else COLORES_EXTRA["ajolote"]["g"]))
+            return
+        if MASCOTA == "conejo":
+            bx = ox + (15 if dormida else 11) * PX
+            by = oy + (11 if dormida else 12) * PX + round(math.sin(self.tail_phase * 0.8))
+            p.fillRect(bx - 1, by - 1, 2 * PX + 2, 2 * PX + 2, QColor(DG))
+            p.fillRect(bx, by, 2 * PX, 2 * PX, QColor(LG))
+            return
+        if MASCOTA == "perro":
+            ritmo = 2.6 if self.estado in ("happy", "idle", "blink") else 0.8
+            rebote = round(math.sin(self.tail_phase * ritmo))
+            bx = ox + (14 if dormida else 12) * PX
+            by = oy + (4 if dormida else 9) * PX + rebote
+            rizo = [" DDD ", "DWWWD", "DWDWD", "DWWD ", " DD  "]
+            for r, linea in enumerate(rizo):
+                for c_, ch in enumerate(linea):
+                    if ch != " ":
+                        p.fillRect(bx + c_ * PX, by + r * PX, PX, PX,
+                                   QColor(DG if ch == "D" else W_))
+            return
+        if MASCOTA == "sabrina":
+            col1, col2 = COLORES_EXTRA["sabrina"]["K"], COLORES_EXTRA["sabrina"]["k"]
+        else:
+            col1, col2 = W_, MG
+        swing = int(math.sin(self.tail_phase * (0.25 if dormida else 1.0)) * 3)
+        if dormida:
+            bx, by = ox + 11 * PX, oy + 13 * PX
+        else:
+            bx, by = ox + (11 if MASCOTA == "sabrina" else 12) * PX, oy + 14 * PX
+        for i in range(4):
+            tx = bx + i * PX + swing * (i + 1) // 3
+            ty = by + i * PX // 2
+            if MASCOTA == "sabrina":
+                col = col1 if i < 3 else col2
+            else:
+                col = col1 if i % 2 == 0 else col2
+            p.fillRect(tx - 1, ty - 1, PX + 2, PX + 2, QColor(DG))
+            p.fillRect(tx, ty, PX, PX, QColor(col))
+
+    def _wake(self):
+        """Despertar al interactuar."""
+        self.calm = 0
+        if self.estado == "sleep":
+            self.estado   = "idle"
+            self.blink_cd = 80
+            self._do_gesture("stretch")
+
+    def enterEvent(self, _):
+        self._wake()
+        if self.gesture is None:
+            self._do_gesture("wiggle")
+
+    def mousePressEvent(self, e):
+        self._wake()
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.drag   = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self._moved = False
+
+    def mouseMoveEvent(self, e):
+        if self.drag and e.buttons() == Qt.MouseButton.LeftButton:
+            self.move(e.globalPosition().toPoint() - self.drag)
+            self._moved = True
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton and self.drag and not self._moved:
+            self._do_gesture("hop")
+        self.drag = None
+
+    def mouseDoubleClickEvent(self, _):
+        self.close()
+
+    def contextMenuEvent(self, e):
+        m = QMenu(self)
+        m.addAction("Ocultar 1 hora", self._hide_a_while)
+        m.addSeparator()
+        m.addAction("Salir", self.close)
+        m.exec(e.globalPos())
+
+    def _hide_a_while(self):
+        self.hide()
+        QTimer.singleShot(3600 * 1000, self.show)
+
+
+def parse_args(argv):
+    """Extrae --mascota <nombre> (o --mascota=<nombre>) de argv."""
+    mascota, resto, i = None, [argv[0]], 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "--mascota" and i + 1 < len(argv):
+            mascota = argv[i + 1]; i += 2; continue
+        if a.startswith("--mascota="):
+            mascota = a.split("=", 1)[1]; i += 1; continue
+        if a in ("-h", "--help"):
+            print("Uso: neko [--mascota gato|perro|conejo|sabrina|ajolote]")
+            sys.exit(0)
+        resto.append(a); i += 1
+    return mascota, resto
+
+
+if __name__ == "__main__":
+    mascota_cli, qt_args = parse_args(sys.argv)
+    load_config(mascota_cli)
+    app = QApplication(qt_args)
+    app.setApplicationName("neko")
+    app.setDesktopFileName("neko")
+    neko = Neko()
+    neko.setWindowTitle("neko")
+    neko.show()
+    sys.exit(app.exec())

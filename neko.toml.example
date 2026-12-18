@@ -1,0 +1,20 @@
+# Configuración opcional de neko. Copiar a ~/.config/neko.toml y descomentar
+# los valores a modificar. Los valores mostrados son los predeterminados.
+
+[ajustes]
+# mascota         = "gato"  # gato | perro | conejo | sabrina | ajolote
+# cpu_alta        = 75    # % de CPU para el estado "enojado"
+# temp_alta       = 75    # °C para el estado de calor
+# bateria_baja    = 20    # % de batería para el estado "preocupado"
+# dormir_tras     = 40    # segundos de inactividad antes de dormir
+# cpu_dormir      = 8     # % de CPU bajo el cual se considera inactividad
+
+[colores]
+# Colores en formato hexadecimal "#rrggbb". Los valores mostrados son los del
+# gato; las demás mascotas tienen su propia paleta predeterminada.
+# pelaje = "#f0ede8"   # pelaje principal
+# claro  = "#d4c9be"   # pelaje claro
+# sombra = "#b8a89a"   # sombra y cola
+# borde  = "#6b5c52"   # contorno
+# hocico = "#e8956d"   # hocico
+# nariz  = "#f0a0a0"   # nariz y orejas

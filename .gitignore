@@ -1,0 +1,6 @@
+# Estado local que genera apply.sh (específico de cada máquina)
+fantasma/backup/
+
+# Python
+__pycache__/
+*.pyc

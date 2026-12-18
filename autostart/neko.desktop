@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Neko
+Exec=sh -c "sleep 3 && exec python3 ~/.local/bin/neko"
+Hidden=false
+X-GNOME-Autostart-enabled=true
